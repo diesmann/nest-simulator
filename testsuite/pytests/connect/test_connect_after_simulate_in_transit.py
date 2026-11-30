@@ -76,11 +76,52 @@ def network_case(compressed, disconnect, rs):
     nest.Simulate(100.0)
     nest.Connect(neurons[n_ex:], neurons[:n_ex], {"rule": "pairwise_bernoulli", "p": 0.2}, {"synapse_model": "syn_new"})
     if disconnect:
-        # The new connections are not yet sorted; Disconnect() must find them. They are the only ones of their
-        # synapse model, so GetConnections() lists them in the order of creation with and without compression.
-        nest.GetConnections(synapse_model="syn_new")[::2].disconnect()
+        # The new connections are not yet sorted; Disconnect() must find them. The order of GetConnections() depends
+        # on the order in which the threads finish, so the choice depends on the pair only. Modulo 3 disconnects
+        # some, not all, of the connections of a source on a thread, whatever the number of virtual processes.
+        for conn in nest.GetConnections(synapse_model="syn_new"):
+            if (conn.source + conn.target) % 3 == 0:
+                conn.disconnect()
     nest.Simulate(100.0)
     return recorded(sr)
+
+
+def disabled_run_case(compressed, case):
+    """
+    Source a reaches t1, t2, t3 through consecutive entries of the source table; b precedes a in case "first".
+    A connection disabled before the next update of the connection infrastructure must not cut off the following
+    connections of the same source: "middle" disables a -> t2, "first" and "rebuilt" disable a -> t1, "rebuilt"
+    after a Simulate() and before a Connect() that forces the next update.
+    """
+
+    nest.ResetKernel()
+    nest.use_compressed_spikes = compressed
+    a, b = nest.Create("parrot_neuron", 2)
+    t1, t2, t3 = nest.Create("parrot_neuron", 3)
+    sg = nest.Create("spike_generator", params={"spike_times": [1.0, 12.0]})
+    sr = nest.Create("spike_recorder")
+    nest.Connect(sg, a + b)
+    nest.Connect(t1 + t2 + t3, sr)
+    if case != "middle":
+        nest.Connect(b, t3)
+    nest.Connect(a, t1 + t2 if case != "middle" else t1 + t2 + t3)
+    if case == "rebuilt":
+        nest.Simulate(10.0)
+    nest.GetConnections(source=a, target=t2 if case == "middle" else t1).disconnect()
+    if case == "rebuilt":
+        nest.Connect(b, t1)
+    nest.Simulate(20.0)
+    return recorded(sr)
+
+
+@pytest.mark.parametrize("case", ["middle", "first", "rebuilt"])
+def test_disabled_connection_keeps_following_connections_of_source(case):
+    spikes = {c: disabled_run_case(c, case) for c in (False, True)}
+    assert spikes[True] == spikes[False]
+    if nest.NumProcesses() == 1:
+        # a and b spike twice; t1, t2, t3 have the node IDs 3, 4, 5
+        expected = {"middle": [3, 3, 5, 5], "first": [4, 4, 5, 5], "rebuilt": [3, 3, 4, 4, 5, 5]}[case]
+        assert sorted(s for _, s in spikes[False]) == expected
 
 
 def test_parrot_spike_in_transit_reaches_original_target():
