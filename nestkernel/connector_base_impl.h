@@ -26,6 +26,7 @@
 #include <typeinfo>
 
 // Includes from nestkernel:
+#include "axonal_delay_archiving_node.h"
 #include "kernel_manager.h"
 
 // Includes from models:
@@ -45,11 +46,13 @@ Connector< ConnectionT >::send_direct_( const size_t tid,
   Event& e )
 {
   EventDeliveryManager& edm = kernel().event_delivery_manager;
-  if ( not edm.get_direct_spike_delivery() or cp.get_weight_recorder() != nullptr or typeid( e ) != typeid( SpikeEvent )
-    or static_cast< SpikeEvent& >( e ).get_multiplicity() != 1 )
+  if ( not edm.get_direct_spike_delivery() or cp.get_weight_recorder() != nullptr )
   {
     return 0;
   }
+  // An invariant, not a case to handle: for spiking synapse types, deliver_events() is the only caller of send(),
+  // with plain SpikeEvents whose multiplicity send_remote() has unrolled. Do not turn this into a run-time test.
+  assert( typeid( e ) == typeid( SpikeEvent ) and static_cast< SpikeEvent& >( e ).get_multiplicity() == 1 );
 
   const long* const moduli = edm.get_moduli_data();
   // as SpikeEvent::get_rel_delivery_steps(), without the delay
@@ -68,6 +71,9 @@ Connector< ConnectionT >::send_direct_( const size_t tid,
       const DirectSpikeInputAddr& addr = direct_table_.get( conn, tid );
       if ( addr.is_supported() )
       {
+        // the table entry is get_modulo(), which checks the range of the slot
+        assert( conn.get_delay_steps() > 0
+          and moduli[ rel0 + conn.get_delay_steps() ] == edm.get_modulo( rel0 + conn.get_delay_steps() ) );
         addr.add( moduli[ rel0 + conn.get_delay_steps() ], conn.get_weight() );
       }
       else
@@ -81,6 +87,20 @@ Connector< ConnectionT >::send_direct_( const size_t tid,
   } while ( more_targets );
 
   return i - lcid;
+}
+
+template < typename ConnectionT >
+void
+Connector< ConnectionT >::register_axonal_delay_correction_required_( const ConnectionT& c )
+{
+  if constexpr ( ConnectionT::requires_axonal_delay_correction )
+  {
+    if ( c.get_axonal_delay_steps() >= c.get_dendritic_delay_steps() )
+    {
+      axonal_delay_correction_required_ = true;
+      kernel().connection_manager.register_predominant_axonal_delay( kernel().vp_manager.get_thread_id() );
+    }
+  }
 }
 
 template < typename ConnectionT >
@@ -109,6 +129,19 @@ Connector< ConnectionT >::send_weight_event( const size_t tid,
     wr_e.set_receiver_node_id( e.get_receiver_node_id() );
     wr_e();
   }
+}
+
+template < typename ConnectionT >
+void
+Connector< ConnectionT >::correct_weight_stdp_ax_delay( const size_t tid,
+  CorrectionEntrySTDPAxDelay& entry,
+  const Time& t_spike_critical_interval_end,
+  const double t_post_spike )
+{
+  typename ConnectionT::CommonPropertiesType const& cp = static_cast< GenericConnectorModel< ConnectionT >* >(
+    kernel().model_manager.get_connection_models( tid )[ entry.get_syn_id() ] )
+                                                           ->get_common_properties();
+  C_[ entry.get_lcid() ].correct_weight_stdp_ax_delay( tid, entry, t_spike_critical_interval_end, t_post_spike, cp );
 }
 
 }  // of namespace nest
