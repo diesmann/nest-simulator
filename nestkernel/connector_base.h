@@ -158,6 +158,13 @@ public:
   virtual size_t send( const size_t tid, const size_t lcid, const std::vector< ConnectorModel* >& cm, Event& e ) = 0;
 
   /**
+   * Prefetch the connection at position lcid into the cache.
+   *
+   * A hint for the processor without effect on the simulation; see EventDeliveryManager::deliver_events_prefetch_().
+   */
+  virtual void prefetch_connection( const size_t lcid ) const = 0;
+
+  /**
    * On occurrence of a post-synaptic spike, correct the weight update of a previous pre-synaptic spike which was
    * processed before the current post-synaptic spike, but had to be processed after it, if it was known at this point
    * in time. The new weight of the synapse is recorded in the correction entry.
@@ -439,6 +446,12 @@ public:
       assert( not C_[ lcid ].is_disabled() );
       C_[ lcid ].send( e, tid, cp );
     }
+  }
+
+  void
+  prefetch_connection( const size_t lcid ) const override
+  {
+    __builtin_prefetch( &C_[ lcid ] );
   }
 
   size_t
