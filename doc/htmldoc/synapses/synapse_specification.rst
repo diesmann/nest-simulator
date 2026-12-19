@@ -443,7 +443,7 @@ shows the setup and connection of such a model in more detail:
 .. note::
 
    Many neuron models do not use ``receptor_type`` to select between their excitatory and
-   inhibitory synapses. They use the **sign of the connection weight** instead, and require
+   inhibitory synapse types. They use the **sign of the connection weight** instead, and require
    ``receptor_type`` to be left at 0. Which mechanism applies is fixed by the neuron model
    you connect to.
 
@@ -491,6 +491,18 @@ The different variants are indicated by specific suffixes:
    have minimal memory requirements by using thread-local target node
    indices internally. Use this version if you are running very large
    simulations.
+
+   With the kernel parameter ``direct_spike_delivery`` set to ``True``, ``static_synapse_hpc``
+   adds the weight of a spike directly to the input buffer of the target neuron. The generic call
+   of the spike handler of the target is skipped. This applies to targets of the models
+   ``iaf_psc_alpha``, ``iaf_psc_exp`` and ``iaf_psc_exp_hpc``. Spikes to other models take the
+   regular route. The results of a simulation stay the same. The parameter is off by default.
+   Whether it makes a simulation faster depends on the network and the processor, so compare the
+   run times with and without it. If no target supports it, switching it on costs a little time.
+
+   .. code-block:: python
+
+      nest.set(direct_spike_delivery=True)
 
  ``_hom``
    denotes `homogeneous synapses` that store certain parameters like
