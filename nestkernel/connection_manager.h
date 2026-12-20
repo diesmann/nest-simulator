@@ -511,7 +511,7 @@ public:
   Stopwatch< StopwatchGranularity::Normal, StopwatchParallelism::MasterOnly > sw_construction_connect;
 
   /**
-   * Local connection index (lcid) of the first target on thread tid of a source in the compressed spike data.
+   * Local connection index (lcid) of the first target of a source on thread tid.
    *
    * The source has index idx in the compressed spike data of synapse type syn_id. Returns invalid_lcid if the source
    * has no target on this thread.
@@ -521,8 +521,8 @@ public:
   /**
    * Entry of thread tid in row idx of the compressed spike data of synapse type syn_id.
    *
-   * Reads the copy of the thread's block if there are copies (compressed_spike_data_copies > 1); the original structure
-   * is empty then.
+   * Reads the copy of the thread's block if there are copies (compressed_spike_data_copies and the number of threads
+   * both above 1, with compressed spikes); the original table is empty then.
    */
   const SpikeData& get_compressed_spike_data_entry( const size_t tid, const synindex syn_id, const size_t idx ) const;
 
@@ -700,8 +700,8 @@ private:
    * spike compression is enabled. Internally arranged in a 3d
    * structure: synapses|sources|target_threads
    *
-   * With compressed_spike_data_copies_ > 1 this structure is only used while the copies are made and is empty
-   * afterwards.
+   * If there are copies (see get_compressed_spike_data_entry()), this structure is only used while the copies are
+   * made and is empty afterwards.
    */
   std::vector< std::vector< std::vector< SpikeData > > > compressed_spike_data_;
 
@@ -718,7 +718,16 @@ private:
   //! Set when compressed_spike_data_copies_ changes, see compressed_spike_data_copies_changed().
   bool compressed_spike_data_copies_changed_;
 
-  //! The copies: [block][synapses][sources][threads of the block] (empty if compressed_spike_data_copies_ == 1).
+  /**
+   * The copies: [block][synapses][sources][threads of the block] (empty without copies).
+   *
+   * Each copy is constructed by the first thread of its block, so that by first-touch placement its memory resides in
+   * the NUMA domain of the block (see collect_compressed_spike_data()).
+   *
+   * The copies keep the nested layout of compressed_spike_data_, so that the delivery indexes both in the same way. A
+   * contiguous row per source and a reference to the table of the thread were measured in PD14 and gave no gain
+   * beyond the scatter of the runs.
+   */
   std::vector< std::vector< std::vector< std::vector< SpikeData > > > > compressed_spike_data_blocks_;
   std::vector< size_t > compressed_spike_data_block_of_;   //!< block of every thread
   std::vector< size_t > compressed_spike_data_column_of_;  //!< column of every thread in the copy of its block
@@ -1099,6 +1108,8 @@ ConnectionManager::set_source_has_more_targets( const size_t tid,
 inline const SpikeData&
 ConnectionManager::get_compressed_spike_data_entry( const size_t tid, const synindex syn_id, const size_t idx ) const
 {
+  // with copies, the original table is released (see collect_compressed_spike_data())
+  assert( compressed_spike_data_blocks_.empty() or compressed_spike_data_.empty() );
   if ( compressed_spike_data_blocks_.empty() )
   {
     return compressed_spike_data_[ syn_id ][ idx ][ tid ];
