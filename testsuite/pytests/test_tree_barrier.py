@@ -172,3 +172,13 @@ def test_single_barrier_order_of_additions(threads, fan_in, groups, probe_thread
     """
     assert order_probe(threads, probe_threads, groups=groups) == 1e16 + 2
     assert order_probe(threads, probe_threads, True, fan_in, single=True, groups=groups) == 1e16 + 2
+
+
+@pytest.mark.parametrize("single", [False, True])
+def test_order_of_additions_two_bitmap_words(single):
+    """
+    A group of 65 threads needs two words of the occupancy bitmap. The weight 1e16 comes from thread 64, the first
+    thread of the second word; the probe fails if the marked threads are not visited in increasing order.
+    """
+    assert order_probe(130, (0, 1, 64), groups=2) == 1e16 + 2
+    assert order_probe(130, (0, 1, 64), True, 8, single=single, groups=2) == 1e16 + 2
