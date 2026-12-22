@@ -150,7 +150,9 @@ cores (see :ref:`pinning_threads`).
    devices such as ``poisson_generator`` send to the same neurons limit how far spikes can be deferred: the longer the
    delay of these devices, the more can be deferred. A thread defers only if most of its spikes need not be delivered
    before the next update; after a simulation, ``deferred_spike_delivery_threads`` gives the number of threads that
-   deferred.
+   deferred. Thread 0 does not defer: its waiting at the barrier ends when the last group arrives, and it then
+   exchanges the spikes with the other processes, so it has little time there for deferred spikes. The setting
+   therefore needs at least two threads per process.
 
 With bound threads, NEST forms the groups and blocks along the NUMA nodes of the threads (see below). An example for one
 process with 128 threads on a node with two sockets of 64 cores each:
