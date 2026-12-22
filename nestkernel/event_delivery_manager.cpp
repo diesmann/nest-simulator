@@ -1584,7 +1584,10 @@ EventDeliveryManager::prepare_deferred_delivery( const size_t tid )
   DeferredThread_& dt = deferred_[ tid ];
   assert( dt.fifo_.empty() );
   dt.active_ = false;
-  if ( not deferred_delivery_active_ )
+  // Thread 0 does not defer. At the barrier its waiting ends with the arrival of the last group, and then it exchanges
+  // the spikes with the other processes. It would complete few deferred entries there and the rest before its next
+  // update, on the path to the next barrier. With a single thread per process, the deferral therefore has no effect.
+  if ( not deferred_delivery_active_ or tid == 0 )
   {
     return;
   }
