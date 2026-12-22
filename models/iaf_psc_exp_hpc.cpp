@@ -49,10 +49,10 @@ namespace nest
  * Block of the iaf_psc_exp_hpc neurons of one Create() call on one thread, with their state in arrays.
  *
  * update() loops over the steps outside and over the neurons inside; per neuron it performs the operations of
- * iaf_psc_exp in the same order, so that the results stay identical to those of iaf_psc_exp, and the compiler can
- * vectorize the inner loop. The input buffer is ordered by slot, then neuron, then channel, so that the inputs of all
- * neurons for one step are contiguous; the slots of one neuron are therefore number of neurons times number of
- * channels apart (see DirectSpikeInputAddr).
+ * iaf_psc_exp in the same order, so that the results stay identical to those of iaf_psc_exp. The compilers tested do
+ * not vectorize the inner loop (see the pull request). The input buffer is ordered by slot, then neuron, then channel,
+ * so that the inputs of all neurons for one step are contiguous; the slots of one neuron are therefore number of
+ * neurons times number of channels apart (see DirectSpikeInputAddr).
  *
  * The neurons keep their parameters. The values the update reads are copied into the block: I_e, threshold and reset
  * by set_status() of the neuron, because iaf_psc_exp reads them directly in every step; the propagators and the
@@ -90,7 +90,7 @@ private:
   std::vector< double > i_0_;
   std::vector< int > r_ref_;
 
-  // Copies of parameters, written by set_status() of the neuron
+  // Copies of parameters, written by set_status() of the neuron; frozen_ also by pre_run_hook()
   std::vector< double > I_e_;
   std::vector< double > Theta_;
   std::vector< double > V_reset_;

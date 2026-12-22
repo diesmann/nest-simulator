@@ -269,7 +269,7 @@ public:
   void get_status( Dictionary& ) const override;
   void set_status( const Dictionary& ) override;
 
-  //! Form the block of the neurons nodes of one Create() call on one thread (see ProvidesUpdateBlocks).
+  //! Form the block of the neurons of one Create() call on one thread (see ProvidesUpdateBlocks).
   static std::unique_ptr< UpdateBlock > make_update_block( const std::vector< Node* >& nodes );
 
   UpdateBlock* get_update_block() const override;
