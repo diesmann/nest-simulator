@@ -77,6 +77,18 @@ Connector< ConnectionT >::send_segment_( const size_t tid,
   const long rel0 = stamp_m1 - window.origin_steps_;
   long next_due = LONG_MAX;
 
+  // Slot of the ring buffer for a spike that arrives after delay d. The assertion derives the slot from the time of
+  // arrival, not from the clock: a thread that completes deferred deliveries while it waits at the barrier works on the
+  // cycle of its window, and the master thread may have advanced the clock already. It holds only where the slot is
+  // used: for a connection that was served in an earlier cycle, the index may lie before the table.
+  const auto slot = [ & ]( const long d )
+  {
+    assert( moduli[ rel0 + d ]
+      == ( stamp_m1 + d )
+        % ( kernel().connection_manager.get_min_delay() + kernel().connection_manager.get_max_delay() ) );
+    return moduli[ rel0 + d ];
+  };
+
   // The index advances unconditionally and the flag only decides whether the loop continues: the address of the next
   // connection must not depend on data of the current one, so that the loads of consecutive connections can overlap.
   size_t i = lcid;
@@ -91,15 +103,14 @@ Connector< ConnectionT >::send_segment_( const size_t tid,
       if ( addr.is_supported() )
       {
         const long d = conn.get_delay_steps();
-        // the table entry is get_modulo(), which checks the range of the slot
-        assert( d > 0 and moduli[ rel0 + d ] == kernel().event_delivery_manager.get_modulo( rel0 + d ) );
+        assert( d > 0 );
         if constexpr ( windowed )
         {
           const long arrival = stamp_m1 + d;
           const bool beyond_cap = arrival >= window.cap_;
           if ( beyond_cap ? window.first_pass_ : ( arrival >= window.lo_ and arrival < window.hi_ ) )
           {
-            addr.add( moduli[ rel0 + d ], conn.get_weight() );
+            addr.add( slot( d ), conn.get_weight() );
           }
           else if ( not beyond_cap and arrival >= window.hi_ )
           {
@@ -108,7 +119,7 @@ Connector< ConnectionT >::send_segment_( const size_t tid,
         }
         else
         {
-          addr.add( moduli[ rel0 + d ], conn.get_weight() );
+          addr.add( slot( d ), conn.get_weight() );
         }
       }
       else if ( not windowed or window.first_pass_ )
