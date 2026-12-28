@@ -35,6 +35,9 @@ set ( nestkernel_sources
       connection_label.h
       common_properties_hom_w.h
       delay_types.h
+      delivery_window.h
+      thread_blocks.h
+      tree_barrier.h
       connector_base.h connector_base_impl.h
       direct_spike_delivery.h direct_spike_delivery.cpp
       connector_model.h connector_model_impl.h connector_model.cpp
