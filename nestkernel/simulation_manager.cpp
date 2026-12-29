@@ -1244,6 +1244,8 @@ SimulationManager::update_()
 
         if ( update_time_limit_exceeded )
         {
+          // the simulation can be continued, so no spike may stay open
+          kernel().event_delivery_manager.finish_deferred_delivery( tid );
           LOG( VerbosityLevel::ERROR, "SimulationManager::update", "Update time limit exceeded." );
           throw KernelException();
         }
