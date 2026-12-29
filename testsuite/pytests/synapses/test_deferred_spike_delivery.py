@@ -201,6 +201,57 @@ def test_identical_with_structural_plasticity():
     np.testing.assert_array_equal(run(False), run(True))
 
 
+def simulate_twice(deferred, between):
+    """Two synapse types; all targets of the second lie on one thread until between() changes the network."""
+    nest.ResetKernel()
+    nest.set(
+        local_num_threads=4,
+        direct_spike_delivery=True,
+        tree_barrier=True,
+        single_cycle_barrier=True,
+        deferred_spike_delivery=deferred,
+    )
+    nest.CopyModel("static_synapse_hpc", "syn_a")
+    nest.CopyModel("static_synapse_hpc", "syn_b")
+    neurons = nest.Create("iaf_psc_exp", 40, params={"I_e": 1000.0})
+    neurons.V_m = nest.random.uniform(-70.0, -55.0)
+    delay = nest.random.uniform(3.0, 6.0)
+    nest.Connect(neurons, neurons, syn_spec={"synapse_model": "syn_a", "weight": 10.0, "delay": delay})
+    # a single short delay, so that all other spikes can wait
+    nest.Connect(neurons[0], neurons[0], syn_spec={"synapse_model": "syn_a", "weight": 10.0, "delay": 0.5})
+    nest.Connect(neurons, neurons[::4], syn_spec={"synapse_model": "syn_b", "weight": 10.0, "delay": 4.0})
+    rec = nest.Create("spike_recorder")
+    nest.Connect(neurons, rec)
+
+    nest.Simulate(50.0)
+    deferring_threads = nest.deferred_spike_delivery_threads
+    between(neurons)
+    nest.Simulate(50.0)
+    events = rec.events
+    order = np.lexsort((events["senders"], events["times"]))
+    return {
+        "senders": events["senders"][order],
+        "times": events["times"][order],
+        "V_m": np.array(neurons.V_m),
+        "deferring_threads": deferring_threads,
+    }
+
+
+def connect_on_all_threads(neurons):
+    """Synapse type syn_b gets its first connections on three of the four threads."""
+    nest.Connect(neurons, neurons, syn_spec={"synapse_model": "syn_b", "weight": 5.0, "delay": 4.0})
+
+
+@pytest.mark.parametrize("between", [connect_on_all_threads])
+def test_identical_after_change_of_state(between):
+    """Changes between two simulations while spikes are on their way."""
+    ref = simulate_twice(False, between)
+    assert len(ref["senders"]) > 100, "network must spike"
+    res = simulate_twice(True, between)
+    assert res["deferring_threads"] > 0, "the test must exercise the deferral"
+    assert_identical(ref, res)
+
+
 def test_unsupported_target_model():
     """With only targets without direct delivery, every source needs a visit before the update: no thread defers."""
     ref = build_and_run(False, target_model="iaf_psc_delta")
