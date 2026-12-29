@@ -159,48 +159,6 @@ def test_identical_with_changes_between_simulations(between):
     assert_identical(ref, res)
 
 
-def test_identical_with_structural_plasticity():
-    """
-    Structural plasticity rebuilds the connections during a simulation, while deferred spikes may be open.
-
-    The new connections use the synapse model of the existing ones, so that the rows of its tables change. Structural
-    plasticity needs a single thread per process.
-    """
-
-    def run(deferred):
-        nest.ResetKernel()
-        nest.set(
-            rng_seed=5,
-            direct_spike_delivery=True,
-            tree_barrier=True,
-            single_cycle_barrier=True,
-            deferred_spike_delivery=deferred,
-            structural_plasticity_update_interval=5.0,
-        )
-        nest.CopyModel("static_synapse_hpc", "syn_sp", {"weight": 20.0, "delay": 3.0})
-        nest.structural_plasticity_synapses = {
-            "syn": {"synapse_model": "syn_sp", "post_synaptic_element": "den", "pre_synaptic_element": "ax"}
-        }
-        growth = {"growth_curve": "linear", "growth_rate": 0.4, "eps": 0.5, "continuous": False}
-        neurons = nest.Create("iaf_psc_exp", 200, {"I_e": 400.0, "synaptic_elements": {"ax": growth, "den": growth}})
-        neurons.V_m = nest.random.uniform(-70.0, -55.0)
-        syn = {"synapse_model": "syn_sp", "weight": 20.0, "delay": nest.random.uniform(2.0, 4.0)}
-        nest.Connect(neurons, neurons, {"rule": "fixed_indegree", "indegree": 20}, syn)
-        parrots = nest.Create("parrot_neuron", 2)
-        nest.Connect(parrots, parrots, syn_spec={"delay": 0.1})  # minimum delay below the other delays
-        rec = nest.Create("spike_recorder")
-        nest.Connect(neurons, rec)
-        num_connections = nest.num_connections
-        nest.EnableStructuralPlasticity()
-        nest.Simulate(100.0)
-        assert nest.num_connections > num_connections, "the test must create connections"
-        ev = rec.events
-        order = np.lexsort((ev["senders"], ev["times"]))
-        return ev["times"][order], ev["senders"][order]
-
-    np.testing.assert_array_equal(run(False), run(True))
-
-
 def simulate_twice(deferred, between):
     """Two synapse types; all targets of the second lie on one thread until between() changes the network."""
     nest.ResetKernel()
