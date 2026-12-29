@@ -242,7 +242,19 @@ def connect_on_all_threads(neurons):
     nest.Connect(neurons, neurons, syn_spec={"synapse_model": "syn_b", "weight": 5.0, "delay": 4.0})
 
 
-@pytest.mark.parametrize("between", [connect_on_all_threads])
+def exceed_time_limit(neurons):
+    """The simulation ends with an exception and goes on afterwards."""
+    limit = nest.update_time_limit
+    nest.update_time_limit = 1e-9
+    nest.Prepare()
+    with pytest.raises(nest.NESTError):
+        nest.Run(1.0)
+    nest.update_time_limit = limit
+    nest.Run(20.0)
+    nest.Cleanup()
+
+
+@pytest.mark.parametrize("between", [connect_on_all_threads, exceed_time_limit])
 def test_identical_after_change_of_state(between):
     """Changes between two simulations while spikes are on their way."""
     ref = simulate_twice(False, between)
