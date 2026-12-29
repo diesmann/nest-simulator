@@ -159,6 +159,116 @@ def test_identical_with_changes_between_simulations(between):
     assert_identical(ref, res)
 
 
+def test_identical_with_structural_plasticity():
+    """
+    Structural plasticity rebuilds the connections during a simulation, while deferred spikes may be open.
+
+    The new connections use the synapse model of the existing ones, so that the rows of its tables change. Structural
+    plasticity needs a single thread per process.
+    """
+
+    def run(deferred):
+        nest.ResetKernel()
+        nest.set(
+            rng_seed=5,
+            direct_spike_delivery=True,
+            tree_barrier=True,
+            single_cycle_barrier=True,
+            deferred_spike_delivery=deferred,
+            structural_plasticity_update_interval=5.0,
+        )
+        nest.CopyModel("static_synapse_hpc", "syn_sp", {"weight": 20.0, "delay": 3.0})
+        nest.structural_plasticity_synapses = {
+            "syn": {"synapse_model": "syn_sp", "post_synaptic_element": "den", "pre_synaptic_element": "ax"}
+        }
+        growth = {"growth_curve": "linear", "growth_rate": 0.4, "eps": 0.5, "continuous": False}
+        neurons = nest.Create("iaf_psc_exp", 200, {"I_e": 400.0, "synaptic_elements": {"ax": growth, "den": growth}})
+        neurons.V_m = nest.random.uniform(-70.0, -55.0)
+        syn = {"synapse_model": "syn_sp", "weight": 20.0, "delay": nest.random.uniform(2.0, 4.0)}
+        nest.Connect(neurons, neurons, {"rule": "fixed_indegree", "indegree": 20}, syn)
+        parrots = nest.Create("parrot_neuron", 2)
+        nest.Connect(parrots, parrots, syn_spec={"delay": 0.1})  # minimum delay below the other delays
+        rec = nest.Create("spike_recorder")
+        nest.Connect(neurons, rec)
+        num_connections = nest.num_connections
+        nest.EnableStructuralPlasticity()
+        nest.Simulate(100.0)
+        assert nest.num_connections > num_connections, "the test must create connections"
+        ev = rec.events
+        order = np.lexsort((ev["senders"], ev["times"]))
+        return ev["times"][order], ev["senders"][order]
+
+    np.testing.assert_array_equal(run(False), run(True))
+
+
+def simulate_twice(deferred, between):
+    """Two synapse types; all targets of the second lie on one thread until between() changes the network."""
+    nest.ResetKernel()
+    nest.set(
+        local_num_threads=4,
+        direct_spike_delivery=True,
+        tree_barrier=True,
+        single_cycle_barrier=True,
+        deferred_spike_delivery=deferred,
+    )
+    nest.CopyModel("static_synapse_hpc", "syn_a")
+    nest.CopyModel("static_synapse_hpc", "syn_b")
+    neurons = nest.Create("iaf_psc_exp", 40, params={"I_e": 1000.0})
+    neurons.V_m = nest.random.uniform(-70.0, -55.0)
+    delay = nest.random.uniform(3.0, 6.0)
+    nest.Connect(neurons, neurons, syn_spec={"synapse_model": "syn_a", "weight": 10.0, "delay": delay})
+    # a single short delay, so that all other spikes can wait
+    nest.Connect(neurons[0], neurons[0], syn_spec={"synapse_model": "syn_a", "weight": 10.0, "delay": 0.5})
+    nest.Connect(neurons, neurons[::4], syn_spec={"synapse_model": "syn_b", "weight": 10.0, "delay": 4.0})
+    rec = nest.Create("spike_recorder")
+    nest.Connect(neurons, rec)
+
+    nest.Simulate(50.0)
+    deferring_threads = nest.deferred_spike_delivery_threads
+    between(neurons)
+    nest.Simulate(50.0)
+    events = rec.events
+    order = np.lexsort((events["senders"], events["times"]))
+    return {
+        "senders": events["senders"][order],
+        "times": events["times"][order],
+        "V_m": np.array(neurons.V_m),
+        "deferring_threads": deferring_threads,
+    }
+
+
+def connect_on_all_threads(neurons):
+    """Synapse type syn_b gets its first connections on three of the four threads."""
+    nest.Connect(neurons, neurons, syn_spec={"synapse_model": "syn_b", "weight": 5.0, "delay": 4.0})
+
+
+def exceed_time_limit(neurons):
+    """The simulation ends with an exception and goes on afterwards."""
+    limit = nest.update_time_limit
+    nest.update_time_limit = 1e-9
+    nest.Prepare()
+    with pytest.raises(nest.NESTError):
+        nest.Run(1.0)
+    nest.update_time_limit = limit
+    nest.Run(20.0)
+    nest.Cleanup()
+
+
+def create_precise_neuron(neurons):
+    """The spikes are exchanged through other buffers from now on, which are still empty."""
+    nest.Create("iaf_psc_exp_ps")
+
+
+@pytest.mark.parametrize("between", [connect_on_all_threads, exceed_time_limit, create_precise_neuron])
+def test_identical_after_change_of_state(between):
+    """Changes between two simulations while spikes are on their way."""
+    ref = simulate_twice(False, between)
+    assert len(ref["senders"]) > 100, "network must spike"
+    res = simulate_twice(True, between)
+    assert res["deferring_threads"] > 0, "the test must exercise the deferral"
+    assert_identical(ref, res)
+
+
 def test_unsupported_target_model():
     """With only targets without direct delivery, every source needs a visit before the update: no thread defers."""
     ref = build_and_run(False, target_model="iaf_psc_delta")
