@@ -260,9 +260,15 @@ EventDeliveryManager::resize_send_recv_buffers_spike_data_()
   if ( kernel().mpi_manager.get_buffer_size_spike_data() > send_buffer_spike_data_.size() )
   {
     send_buffer_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
-    recv_buffer_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
+    SpikeData nothing_received;
+    nothing_received.set_invalid_marker();
+    recv_buffer_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data(), nothing_received );
     send_buffer_off_grid_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
-    recv_buffer_off_grid_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
+    // read before the first exchange if the first neuron with precise spike times is created after a simulation
+    OffGridSpikeData nothing_received_off_grid;
+    nothing_received_off_grid.set_invalid_marker();
+    recv_buffer_off_grid_spike_data_.resize(
+      kernel().mpi_manager.get_buffer_size_spike_data(), nothing_received_off_grid );
   }
 }
 

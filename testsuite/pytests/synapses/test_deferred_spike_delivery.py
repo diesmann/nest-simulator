@@ -251,7 +251,12 @@ def exceed_time_limit(neurons):
     nest.Cleanup()
 
 
-@pytest.mark.parametrize("between", [connect_on_all_threads, exceed_time_limit])
+def create_precise_neuron(neurons):
+    """The spikes are exchanged through other buffers from now on, which are still empty."""
+    nest.Create("iaf_psc_exp_ps")
+
+
+@pytest.mark.parametrize("between", [connect_on_all_threads, exceed_time_limit, create_precise_neuron])
 def test_identical_after_change_of_state(between):
     """Changes between two simulations while spikes are on their way."""
     ref = simulate_twice(False, between)
