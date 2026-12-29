@@ -35,8 +35,11 @@ set ( nestkernel_sources
       connection_label.h
       common_properties_hom_w.h
       delay_types.h
+      delivery_window.h
+      thread_blocks.h
+      tree_barrier.h
       connector_base.h connector_base_impl.h
-      direct_spike_delivery.h
+      direct_spike_delivery.h direct_spike_delivery.cpp
       connector_model.h connector_model_impl.h connector_model.cpp
       connection_id.h connection_id.cpp
       deprecation_warning.h deprecation_warning.cpp

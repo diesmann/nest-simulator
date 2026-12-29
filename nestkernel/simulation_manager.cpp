@@ -922,6 +922,7 @@ SimulationManager::update_connection_infrastructure( const size_t tid )
       kernel().connection_manager.increment_connection_table_version();
     }
     kernel().connection_manager.unset_connections_have_changed();
+    kernel().event_delivery_manager.invalidate_deferred_tables();
   }
   sw_communicate_prepare_.stop();
 }
@@ -966,10 +967,14 @@ SimulationManager::update_()
         : std::vector< size_t > { 0, kernel().vp_manager.get_num_threads() } );
   }
 
+  kernel().event_delivery_manager.configure_deferred_delivery( use_single_barrier );
+  const bool defer = kernel().event_delivery_manager.is_deferred_delivery_active();
+
 // parallel section begins
 #pragma omp parallel
   {
     const size_t tid = kernel().vp_manager.get_thread_id();
+    kernel().event_delivery_manager.prepare_deferred_delivery( tid );
 
     // We update in a parallel region. Therefore, we need to catch
     // exceptions here and then handle them after the parallel region.
@@ -1044,7 +1049,11 @@ SimulationManager::update_()
           if ( kernel().node_manager.have_nodes_changed() or kernel().connection_manager.connections_have_changed()
             or kernel().connection_manager.compressed_spike_data_copies_changed() )
           {
+            // Deferred spikes refer to rows of the old tables, so they are completed before the rebuild; the rebuild
+            // begins with a barrier. The tables of the deferred delivery are then built from the new connections.
+            kernel().event_delivery_manager.finish_deferred_delivery( tid );
             update_connection_infrastructure( tid );
+            kernel().event_delivery_manager.prepare_deferred_delivery( tid );
           }
         }  // if from_step == 0
 
@@ -1143,6 +1152,8 @@ SimulationManager::update_()
                   kernel().sp_manager.get_structural_plasticity_update_interval() )
             == 0 ) )
         {
+          // as above: deferred spikes refer to the connections before the change
+          kernel().event_delivery_manager.finish_deferred_delivery( tid );
 #pragma omp barrier
           for ( SparseNodeArray::const_iterator i = kernel().node_manager.get_local_nodes( tid ).begin();
             i != kernel().node_manager.get_local_nodes( tid ).end();
@@ -1172,6 +1183,7 @@ SimulationManager::update_()
           // complete removal of presynaptic part and reconstruction
           // from postsynaptic data
           update_connection_infrastructure( tid );
+          kernel().event_delivery_manager.prepare_deferred_delivery( tid );
 
         }  // of structural plasticity
 
@@ -1269,6 +1281,8 @@ SimulationManager::update_()
           // executes the master section after all groups are complete, then all threads leave. The synchronization
           // time therefore includes the steps of the threads that execute them.
           kernel().get_omp_synchronization_simulation_stopwatch().start();
+          // While waiting, a thread that defers completes open entries (see
+          // EventDeliveryManager::deliver_events_deferred_()).
           tree_barrier_->barrier_.wait(
             tid,
             [ & ]( const size_t g )
@@ -1278,7 +1292,8 @@ SimulationManager::update_()
                 kernel().event_delivery_manager.collocate_group( g );
               }
             },
-            master_section );
+            master_section,
+            [ & ]() { return defer and kernel().event_delivery_manager.deliver_deferred_one( tid ); } );
           kernel().get_omp_synchronization_simulation_stopwatch().stop();
         }
         else
@@ -1318,6 +1333,8 @@ SimulationManager::update_()
 
         if ( update_time_limit_exceeded )
         {
+          // the simulation can be continued, so no spike may stay open
+          kernel().event_delivery_manager.finish_deferred_delivery( tid );
           LOG( VerbosityLevel::ERROR, "SimulationManager::update", "Update time limit exceeded." );
           throw KernelException();
         }
@@ -1332,6 +1349,8 @@ SimulationManager::update_()
 #endif
 
       } while ( to_do_ > 0 );
+
+      kernel().event_delivery_manager.finish_deferred_delivery( tid );
 
       // End of the slice, we update the number of synaptic elements
       for ( SparseNodeArray::const_iterator i = kernel().node_manager.get_local_nodes( tid ).begin();
