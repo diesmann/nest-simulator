@@ -144,7 +144,10 @@ def test_identical_to_regular_delivery(threads, min_delay_steps):
     assert len(ref["senders"]) > 100, "network must spike"
     assert ref["deferring_threads"] == 0
     res = build_and_run(True, threads=threads, min_delay_steps=min_delay_steps)
-    assert res["deferring_threads"] > 0, "the test must exercise the deferral"
+    if threads == 1:
+        assert res["deferring_threads"] == 0, "thread 0 does not defer"
+    else:
+        assert 0 < res["deferring_threads"] < threads, "the test must exercise the deferral; thread 0 does not defer"
     assert_identical(ref, res)
 
 
@@ -154,48 +157,6 @@ def test_identical_with_changes_between_simulations(between):
     res = build_and_run(True, threads=4, between=between)
     assert res["deferring_threads"] > 0, "the test must exercise the deferral"
     assert_identical(ref, res)
-
-
-def test_identical_with_structural_plasticity():
-    """
-    Structural plasticity rebuilds the connections during a simulation, while deferred spikes may be open.
-
-    The new connections use the synapse model of the existing ones, so that the rows of its tables change. Structural
-    plasticity needs a single thread per process.
-    """
-
-    def run(deferred):
-        nest.ResetKernel()
-        nest.set(
-            rng_seed=5,
-            direct_spike_delivery=True,
-            tree_barrier=True,
-            single_cycle_barrier=True,
-            deferred_spike_delivery=deferred,
-            structural_plasticity_update_interval=5.0,
-        )
-        nest.CopyModel("static_synapse_hpc", "syn_sp", {"weight": 20.0, "delay": 3.0})
-        nest.structural_plasticity_synapses = {
-            "syn": {"synapse_model": "syn_sp", "post_synaptic_element": "den", "pre_synaptic_element": "ax"}
-        }
-        growth = {"growth_curve": "linear", "growth_rate": 0.4, "eps": 0.5, "continuous": False}
-        neurons = nest.Create("iaf_psc_exp", 200, {"I_e": 400.0, "synaptic_elements": {"ax": growth, "den": growth}})
-        neurons.V_m = nest.random.uniform(-70.0, -55.0)
-        syn = {"synapse_model": "syn_sp", "weight": 20.0, "delay": nest.random.uniform(2.0, 4.0)}
-        nest.Connect(neurons, neurons, {"rule": "fixed_indegree", "indegree": 20}, syn)
-        parrots = nest.Create("parrot_neuron", 2)
-        nest.Connect(parrots, parrots, syn_spec={"delay": 0.1})  # minimum delay below the other delays
-        rec = nest.Create("spike_recorder")
-        nest.Connect(neurons, rec)
-        num_connections = nest.num_connections
-        nest.EnableStructuralPlasticity()
-        nest.Simulate(100.0)
-        assert nest.num_connections > num_connections, "the test must create connections"
-        ev = rec.events
-        order = np.lexsort((ev["senders"], ev["times"]))
-        return ev["times"][order], ev["senders"][order]
-
-    np.testing.assert_array_equal(run(False), run(True))
 
 
 def simulate_twice(deferred, between):
@@ -295,12 +256,12 @@ def test_identical_with_poisson_input(threads, poisson_delay):
     """A generator adds spikes to the input slots during the update; deferred spikes must not change the order.
 
     With delay 1.5 ms of the generator the threads do not defer (most spikes would be visited twice); with 5 ms they
-    defer the arrival steps up to the delay of the generator.
+    defer the arrival steps up to the delay of the generator, except thread 0.
     """
     ref = build_and_run(False, threads=threads, poisson=True, poisson_delay=poisson_delay)
     assert len(ref["senders"]) > 100, "network must spike"
     res = build_and_run(True, threads=threads, poisson=True, poisson_delay=poisson_delay)
-    assert (res["deferring_threads"] > 0) == (poisson_delay > 1.5)
+    assert (res["deferring_threads"] > 0) == (poisson_delay > 1.5 and threads > 1)
     assert_identical(ref, res)
 
 
@@ -312,13 +273,14 @@ def run_order_probe(deferred):
     """
     nest.ResetKernel()
     nest.set(
-        local_num_threads=1,
+        local_num_threads=2,
         direct_spike_delivery=True,
         tree_barrier=True,
         single_cycle_barrier=True,
         deferred_spike_delivery=deferred,
     )
     target = nest.Create("iaf_psc_exp", params={"V_th": 1e30, "tau_syn_ex": 1e6})
+    assert target.vp == 1, "the target must not be on thread 0, which does not defer"
     trigger = nest.Create("spike_generator", params={"spike_times": [10.0]})
     parrots = nest.Create("parrot_neuron", 2)
     nest.Connect(trigger, parrots, syn_spec={"delay": 0.1})
