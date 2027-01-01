@@ -1055,7 +1055,11 @@ SimulationManager::update_()
           if ( kernel().node_manager.have_nodes_changed() or kernel().connection_manager.connections_have_changed()
             or kernel().connection_manager.compressed_spike_data_copies_changed() )
           {
+            // Deferred spikes refer to rows of the old tables, so they are completed before the rebuild; the rebuild
+            // begins with a barrier. The tables of the deferred delivery are then built from the new connections.
+            kernel().event_delivery_manager.finish_deferred_delivery( tid );
             update_connection_infrastructure( tid );
+            kernel().event_delivery_manager.prepare_deferred_delivery( tid );
           }
         }  // if from_step == 0
 
@@ -1154,6 +1158,8 @@ SimulationManager::update_()
                   kernel().sp_manager.get_structural_plasticity_update_interval() )
             == 0 ) )
         {
+          // as above: deferred spikes refer to the connections before the change
+          kernel().event_delivery_manager.finish_deferred_delivery( tid );
 #pragma omp barrier
           for ( SparseNodeArray::const_iterator i = kernel().node_manager.get_local_nodes( tid ).begin();
             i != kernel().node_manager.get_local_nodes( tid ).end();
@@ -1183,6 +1189,7 @@ SimulationManager::update_()
           // complete removal of presynaptic part and reconstruction
           // from postsynaptic data
           update_connection_infrastructure( tid );
+          kernel().event_delivery_manager.prepare_deferred_delivery( tid );
 
         }  // of structural plasticity
 
@@ -1338,6 +1345,8 @@ SimulationManager::update_()
 
         if ( update_time_limit_exceeded )
         {
+          // the simulation can be continued, so no spike may stay open
+          kernel().event_delivery_manager.finish_deferred_delivery( tid );
           LOG( VerbosityLevel::ERROR, "SimulationManager::update", "Update time limit exceeded." );
           throw KernelException();
         }

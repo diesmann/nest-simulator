@@ -197,7 +197,7 @@ public:
   bool is_deferred_delivery_active() const;
 
   /**
-   * Prepare the deferred delivery of thread tid at the start of a simulation.
+   * Prepare the deferred delivery of thread tid at the start of a simulation and after a rebuild of the connections.
    *
    * Builds the table of the smallest delay per source and synapse type if the connections changed, and decides whether
    * the thread defers: a thread whose targets with direct spike delivery also receive spikes through a synapse type
@@ -212,7 +212,11 @@ public:
    */
   bool deliver_deferred_one( const size_t tid );
 
-  //! Deliver all open entries of thread tid at the end of a simulation, with the time base of the current clock.
+  /**
+   * Deliver all open entries of thread tid, with the time base of the current clock.
+   *
+   * Called at the end of a simulation and before a rebuild of the connections, to which the entries refer.
+   */
   void finish_deferred_delivery( const size_t tid );
 
 
