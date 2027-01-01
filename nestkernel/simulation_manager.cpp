@@ -1158,8 +1158,6 @@ SimulationManager::update_()
                   kernel().sp_manager.get_structural_plasticity_update_interval() )
             == 0 ) )
         {
-          // as above: deferred spikes refer to the connections before the change
-          kernel().event_delivery_manager.finish_deferred_delivery( tid );
 #pragma omp barrier
           for ( SparseNodeArray::const_iterator i = kernel().node_manager.get_local_nodes( tid ).begin();
             i != kernel().node_manager.get_local_nodes( tid ).end();
@@ -1187,9 +1185,9 @@ SimulationManager::update_()
           // after structural plasticity has created and deleted
           // connections, update the connection infrastructure; implies
           // complete removal of presynaptic part and reconstruction
-          // from postsynaptic data
+          // from postsynaptic data; no thread has deferred spikes, since thread 0 does not defer
+          assert( kernel().vp_manager.get_num_threads() == 1 );
           update_connection_infrastructure( tid );
-          kernel().event_delivery_manager.prepare_deferred_delivery( tid );
 
         }  // of structural plasticity
 
