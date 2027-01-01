@@ -261,9 +261,15 @@ EventDeliveryManager::resize_send_recv_buffers_spike_data_()
   if ( kernel().mpi_manager.get_buffer_size_spike_data() > send_buffer_spike_data_.size() )
   {
     send_buffer_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
-    recv_buffer_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
+    SpikeData nothing_received;
+    nothing_received.set_invalid_marker();
+    recv_buffer_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data(), nothing_received );
     send_buffer_off_grid_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
-    recv_buffer_off_grid_spike_data_.resize( kernel().mpi_manager.get_buffer_size_spike_data() );
+    // read before the first exchange if the first neuron with precise spike times is created after a simulation
+    OffGridSpikeData nothing_received_off_grid;
+    nothing_received_off_grid.set_invalid_marker();
+    recv_buffer_off_grid_spike_data_.resize(
+      kernel().mpi_manager.get_buffer_size_spike_data(), nothing_received_off_grid );
   }
 }
 
@@ -1593,12 +1599,12 @@ EventDeliveryManager::prepare_deferred_delivery( const size_t tid )
   ConnectionManager& conn_manager = kernel().connection_manager;
   const std::vector< ConnectorModel* >& cm = kernel().model_manager.get_connection_models( tid );
   const size_t num_syn = cm.size();
-  dt.deferrable_.assign( num_syn, 0 );
+  std::vector< char > deferrable( num_syn, 0 );
   for ( synindex syn_id = 0; syn_id < num_syn; ++syn_id )
   {
     if ( conn_manager.supports_deferred_delivery( tid, syn_id, cm ) )
     {
-      dt.deferrable_[ syn_id ] = 1;
+      deferrable[ syn_id ] = 1;
     }
     else if ( conn_manager.has_direct_target( tid, syn_id ) )
     {
@@ -1607,8 +1613,11 @@ EventDeliveryManager::prepare_deferred_delivery( const size_t tid )
   }
 
   const size_t status_changes = conn_manager.get_synapse_status_changes();
-  if ( not dt.tables_valid_ or dt.status_changes_ != status_changes )
+  // New connections can make a synapse type deferrable before the connection infrastructure is rebuilt: the first
+  // delivery of a simulation still uses the old infrastructure.
+  if ( not dt.tables_valid_ or dt.status_changes_ != status_changes or dt.deferrable_ != deferrable )
   {
+    dt.deferrable_ = std::move( deferrable );
     constexpr long limit = std::numeric_limits< unsigned short >::max();
     dt.delays_of_.assign( num_syn, {} );
     for ( synindex syn_id = 0; syn_id < num_syn; ++syn_id )
